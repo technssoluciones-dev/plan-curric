@@ -1,0 +1,35 @@
+# Credenciales y configuración real (usar config.ejemplo.json como plantilla)
+config.json
+.env
+*.key
+
+# Bases de datos y respaldos
+*.db
+*.db-journal
+*.sqlite
+*.bak
+*.bak_*
+
+# Datos reales del colegio (docentes, planificaciones, correos)
+data/
+Documentos/
+archivos/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Scripts de parche de una sola vez
+aplicar_detalle_plancurric*.py
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+desktop.ini
+.opencode/

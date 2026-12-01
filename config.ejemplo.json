@@ -1,0 +1,31 @@
+{
+  "colegio": "Colegio",
+  "puerto": 8765,
+  "utp_nombre": "Jefa/jefe UTP",
+  "utp_email": "",
+  "smtp": {
+    "host": "",
+    "port": 587,
+    "usuario": "",
+    "password": "",
+    "from": "",
+    "tls": true
+  },
+  "imap": {
+    "host": "",
+    "port": 993,
+    "usuario": "",
+    "password": "",
+    "carpeta": "INBOX",
+    "ssl": true
+  },
+  "api_email": {
+    "proveedor": "",
+    "api_key": "",
+    "remitente": "",
+    "nombre": "PlanCurric"
+  },
+  "asunto_aprobacion": "PlanCurric: tu planificación fue aprobada",
+  "asunto_observaciones": "PlanCurric: ajustes en tu planificación",
+  "firma": "Equipo Técnico Pedagógico (UTP)"
+}

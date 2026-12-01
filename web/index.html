@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PlanCurric — Planificaciones UTP</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+</head>
+<body>
+
+<!-- ============================= LOGIN ============================= -->
+<div id="login-view" class="login-wrap hidden">
+  <div class="login-card">
+    <div class="login-logo">📚</div>
+    <h1>PlanCurric</h1>
+    <p class="login-sub">Sistema de planificaciones de unidad — Equipo Técnico Pedagógico</p>
+    <form id="form-login">
+      <label>Usuario o correo</label>
+      <input id="login-usuario" type="text" autocomplete="username" required>
+      <label>Contraseña</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+      <button class="btn btn-primary btn-block" type="submit">Ingresar</button>
+      <div id="login-error" class="login-error hidden"></div>
+    </form>
+  </div>
+</div>
+
+<!-- ============================= APP ============================= -->
+<div id="app-view" class="app hidden">
+  <aside class="sidebar">
+    <div class="side-brand">📚 <span>PlanCurric</span></div>
+    <nav id="nav">
+      <a data-vista="panel" class="activo">📊 Panel</a>
+      <a data-vista="cronograma">📅 Cronograma</a>
+      <a data-vista="planes">🗂️ Planificaciones</a>
+      <a data-vista="profesores" data-rol="utp">👥 Profesores</a>
+      <a data-vista="correos" data-rol="utp">✉️ Correos</a>
+      <a data-vista="config" data-rol="utp">⚙️ Configuración</a>
+    </nav>
+    <div class="side-user">
+      <div id="side-nombre"></div>
+      <div id="side-rol" class="muted"></div>
+      <button id="btn-logout" class="btn btn-ghost btn-sm">Cerrar sesión</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- PANEL -->
+    <section id="vista-panel" class="vista">
+      <header class="vista-head">
+        <h2>Panel <span id="panel-saludo" class="muted"></span></h2>
+      </header>
+      <div id="panel-kpis" class="kpis"></div>
+    </section>
+
+    <!-- CRONOGRAMA DE EVALUACIONES -->
+    <section id="vista-cronograma" class="vista hidden">
+      <header class="vista-head">
+        <h2 id="crono-titulo">Cronograma de evaluaciones</h2>
+      </header>
+      <section id="cronograma-card" class="card" aria-labelledby="crono-titulo" aria-busy="true">
+        <p class="muted">Fechas por curso, asignatura, docente y planificación. Los calendarios mensuales se suben desde Planificaciones → Subir documentos. Aquí confirma las sugerencias detectadas en los documentos antes de programar una evaluación.</p>
+        <div id="crono-contenido">Cargando cronograma…</div>
+      </section>
+    </section>
+
+    <!-- PLANIFICACIONES -->
+    <section id="vista-planes" class="vista hidden">
+      <header class="vista-head">
+        <h2>Planificaciones</h2>
+        <div id="planes-acciones"></div>
+      </header>
+      <div class="tabs" role="tablist" aria-label="Secciones de planificación">
+        <button type="button" class="tab activo" role="tab" data-tab="unidades" aria-selected="true">Unidades</button>
+        <button type="button" class="tab" role="tab" data-tab="anual" aria-selected="false">Plan anual</button>
+      </div>
+      <div id="planes-tab-unidades">
+        <div class="filtros card">
+          <select id="f-estado">
+            <option value="">Todos los estados</option>
+            <option value="enviada">Enviadas (pendientes UTP)</option>
+            <option value="observada">Observadas</option>
+            <option value="aprobada">Aprobadas</option>
+            <option value="en_ejecucion">En ejecución</option>
+            <option value="cerrada">Cerradas</option>
+          </select>
+          <input id="f-buscar" type="search" placeholder="Buscar por asignatura, docente, unidad…">
+        </div>
+        <div id="planes-lista" class="tabla-wrap card"></div>
+      </div>
+      <div id="planes-tab-anual" class="hidden">
+        <p class="muted">El plan anual define qué OA enseña el colegio y en qué semanas. Cada unidad se compara automáticamente con él y con las Bases Curriculares del MINEDUC.</p>
+        <div id="planes-anuales-lista" class="tabla-wrap card"></div>
+      </div>
+    </section>
+
+    <!-- DETALLE -->
+    <section id="vista-detalle" class="vista hidden">
+      <header class="vista-head">
+        <button class="btn btn-ghost btn-sm" onclick="irVista('planes')">← Volver</button>
+        <div id="detalle-acciones"></div>
+      </header>
+      <div id="detalle-contenido"></div>
+    </section>
+
+    <!-- REVISIÓN DE ACCIONES -->
+    <section id="vista-revision" class="vista hidden">
+      <header class="vista-head">
+        <button class="btn btn-ghost btn-sm" onclick="irVista('planes')">← Volver</button>
+        <div>
+          <span class="badge b-info">Revisión UTP</span>
+        </div>
+      </header>
+      <div id="revision-contenido"></div>
+    </section>
+
+    <!-- PROFESORES -->
+    <section id="vista-profesores" class="vista hidden">
+      <header class="vista-head">
+        <h2>Profesores y equipo UTP</h2>
+        <button class="btn btn-primary" onclick="formUsuario(0)">+ Nuevo usuario</button>
+      </header>
+      <div id="usuarios-lista" class="tabla-wrap card"></div>
+    </section>
+
+    <!-- CORREOS -->
+    <section id="vista-correos" class="vista hidden">
+      <header class="vista-head">
+        <h2>Correos del sistema</h2>
+        <div>
+          <button class="btn btn-outline" onclick="revisarBandeja()">📥 Revisar casilla UTP</button>
+        </div>
+      </header>
+      <p class="muted">Registro de correos enviados a los docentes (aprobaciones, retroalimentación, confirmaciones).
+        Si SMTP no está configurado, los correos se guardan en <code>data/outbox/*.eml</code>.</p>
+      <div id="correos-lista" class="tabla-wrap card"></div>
+    </section>
+
+    <!-- CONFIG -->
+    <section id="vista-config" class="vista hidden">
+      <header class="vista-head"><h2>Configuración</h2></header>
+      <div id="config-contenido"></div>
+    </section>
+  </main>
+</div>
+
+<!-- ============================= MODALES ============================= -->
+<dialog id="modal" class="modal" aria-labelledby="modal-titulo">
+  <div id="modal-contenido"></div>
+</dialog>
+
+<div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
