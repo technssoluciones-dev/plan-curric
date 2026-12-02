@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -196,6 +197,25 @@ CREATE TABLE IF NOT EXISTS alertas_evaluacion (
     dias_restantes INTEGER NOT NULL,
     creado_en REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS plantillas_observacion (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    usuario_id INTEGER NOT NULL,          -- autor (UTP)
+    titulo TEXT NOT NULL,
+    texto TEXT NOT NULL,
+    categoria TEXT DEFAULT '',            -- p.ej. 'objetivos', 'evaluacion', 'formato'
+    creado TEXT NOT NULL                  -- ISO
+);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,      -- sha256 del token; el token en claro se muestra una sola vez
+    usuario_id INTEGER NOT NULL,
+    activo INTEGER NOT NULL DEFAULT 1,
+    creado TEXT NOT NULL,
+    ultimo_uso TEXT
+);
 """
 
 with _lock:
@@ -367,6 +387,128 @@ def cerrar_sesion(token):
     conn.close()
 
 
+# ---------------------------------------------------------------- plantillas de observación
+
+def _ahora_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def listar_plantillas(categoria=None):
+    conn = get_conn()
+    if categoria:
+        rows = conn.execute(
+            "SELECT id,usuario_id,titulo,texto,categoria,creado FROM plantillas_observacion "
+            "WHERE categoria=? ORDER BY titulo COLLATE NOCASE, id", (categoria,)).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id,usuario_id,titulo,texto,categoria,creado FROM plantillas_observacion "
+            "ORDER BY categoria COLLATE NOCASE, titulo COLLATE NOCASE, id").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def crear_plantilla(usuario_id, titulo, texto, categoria=""):
+    conn = get_conn()
+    cur = conn.execute(
+        "INSERT INTO plantillas_observacion (usuario_id,titulo,texto,categoria,creado) VALUES (?,?,?,?,?)",
+        (usuario_id, titulo, texto, categoria or "", _ahora_iso()),
+    )
+    conn.commit()
+    pid = cur.lastrowid
+    conn.close()
+    return pid
+
+
+def actualizar_plantilla(plantilla_id, **campos):
+    """Actualiza titulo, texto y/o categoria. Devuelve True si existía la plantilla."""
+    permitidos = {"titulo", "texto", "categoria"}
+    sets, vals = [], []
+    for k, v in campos.items():
+        if k in permitidos:
+            sets.append(f"{k}=?")
+            vals.append(v)
+    if not sets:
+        return False
+    conn = get_conn()
+    cur = conn.execute(f"UPDATE plantillas_observacion SET {', '.join(sets)} WHERE id=?",
+                       (*vals, plantilla_id))
+    conn.commit()
+    ok = cur.rowcount > 0
+    conn.close()
+    return ok
+
+
+def eliminar_plantilla(plantilla_id):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM plantillas_observacion WHERE id=?", (plantilla_id,))
+    conn.commit()
+    ok = cur.rowcount > 0
+    conn.close()
+    return ok
+
+
+# ---------------------------------------------------------------- tokens de API
+
+def _hash_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def crear_token(nombre, usuario_id):
+    """Crea un token de API. Devuelve {"id", "token"}; el token en claro no se puede recuperar después."""
+    token = "pc_" + secrets.token_urlsafe(32)
+    conn = get_conn()
+    cur = conn.execute(
+        "INSERT INTO api_tokens (nombre,token_hash,usuario_id,activo,creado) VALUES (?,?,?,1,?)",
+        (nombre, _hash_token(token), usuario_id, _ahora_iso()),
+    )
+    conn.commit()
+    tid = cur.lastrowid
+    conn.close()
+    return {"id": tid, "token": token}
+
+
+def usuario_de_token(token):
+    """Usuario dueño de un token de API activo (sin campos de contraseña), o None.
+
+    Registra `ultimo_uso`. Un token revocado o de un usuario inactivo no autentica.
+    """
+    if not token or not isinstance(token, str):
+        return None
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT u.*, t.id AS _token_id FROM api_tokens t JOIN usuarios u ON u.id=t.usuario_id "
+            "WHERE t.token_hash=? AND t.activo=1 AND u.activo=1", (_hash_token(token),)).fetchone()
+        if not row:
+            return None
+        usuario = dict(row)
+        conn.execute("UPDATE api_tokens SET ultimo_uso=? WHERE id=?", (_ahora_iso(), usuario.pop("_token_id")))
+        conn.commit()
+    finally:
+        conn.close()
+    usuario.pop("password_hash", None)
+    usuario.pop("password_salt", None)
+    return usuario
+
+
+def listar_tokens():
+    """Lista tokens sin el hash ni el token en claro."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT id,nombre,activo,creado,ultimo_uso FROM api_tokens ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def revocar_token(token_id):
+    conn = get_conn()
+    cur = conn.execute("UPDATE api_tokens SET activo=0 WHERE id=?", (token_id,))
+    conn.commit()
+    ok = cur.rowcount > 0
+    conn.close()
+    return ok
+
+
 # ---------------------------------------------------------------- planificaciones
 
 def _insertar_planificacion(conn, usuario_id, archivo_nombre, archivo_ruta, archivo_tipo, datos, estado):
@@ -496,7 +638,7 @@ def obtener_plan(plan_id):
     return fila_a_dict(row)
 
 
-def listar_planificaciones(usuario_id=None, estado=None, asignatura=None):
+def listar_planificaciones(usuario_id=None, estado=None, asignatura=None, curso=None):
     conds, vals = [], []
     if usuario_id is not None:
         conds.append("p.usuario_id=?")
@@ -507,6 +649,9 @@ def listar_planificaciones(usuario_id=None, estado=None, asignatura=None):
     if asignatura:
         conds.append("p.asignatura LIKE ?")
         vals.append(f"%{asignatura}%")
+    if curso:
+        conds.append("p.curso LIKE ?")
+        vals.append(f"%{curso}%")
     q = """SELECT p.*, u.nombre AS profesor_sistema, u.email AS profesor_email
            FROM planificaciones p JOIN usuarios u ON u.id=p.usuario_id"""
     if conds:

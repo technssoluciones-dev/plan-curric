@@ -20,12 +20,14 @@ Los profesores envían su planificación (Word/PDF); el sistema la analiza,
 genera recomendaciones y la jefa/jefe UTP toma la decisión final (siempre UTP).
 """
 import hashlib
+import importlib
 import json
 import mimetypes
 import re
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 import traceback
 import unicodedata
@@ -126,6 +128,44 @@ def _detectar_plan_existente(usuario, docente_seleccionado, datos):
     ]
 
 
+# ------------------------------------------------------------------ hook de rutas (docs/CONTRATOS.md, sección 2)
+# Cada módulo expone dos diccionarios GET y POST; la clave es el primer segmento después de /api/.
+# Un módulo ausente (otra cuenta aún no lo entrega) no rompe el servidor.
+
+MODULOS_RUTAS = ("rutas_api", "rutas_importacion", "rutas_plantillas", "rutas_dashboard")
+_RUTAS = None
+_RUTAS_LOCK = threading.Lock()
+
+
+def _cargar_rutas():
+    """Devuelve {"GET": {...}, "POST": {...}} combinando los módulos disponibles (se carga una vez)."""
+    global _RUTAS
+    with _RUTAS_LOCK:
+        if _RUTAS is not None:
+            return _RUTAS
+        tablas = {"GET": {}, "POST": {}}
+        for nombre in MODULOS_RUTAS:
+            try:
+                modulo = importlib.import_module(nombre)
+            except ImportError as exc:
+                print(f"[rutas] módulo {nombre} no disponible: {exc}")
+                continue
+            for metodo in ("GET", "POST"):
+                for clave, handler in (getattr(modulo, metodo, None) or {}).items():
+                    if clave in tablas[metodo]:
+                        print(f"[rutas] {metodo} /api/{clave} ya estaba registrada; se ignora la de {nombre}")
+                        continue
+                    tablas[metodo][clave] = handler
+        _RUTAS = tablas
+        return _RUTAS
+
+
+def _buscar_ruta(metodo, partes):
+    if len(partes) < 2:
+        return None
+    return _cargar_rutas()[metodo].get(partes[1])
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PlanCurric/1.0"
 
@@ -176,6 +216,20 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return u
 
+    def _usuario_api_v1(self):
+        """Autentica /api/v1/* solo con token de API (Authorization: Bearer). Devuelve el usuario UTP o None
+        (en ese caso ya respondió 401/403)."""
+        auth = self.headers.get("Authorization") or ""
+        token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        u = db.usuario_de_token(token)
+        if not u:
+            self._error(401, "Token de API inválido, revocado o ausente")
+            return None
+        if u["rol"] != "utp":
+            self._error(403, "El token no pertenece a un usuario UTP")
+            return None
+        return u
+
     # -------------------------------------------------------------- GET
     def do_GET(self):
         try:
@@ -191,9 +245,23 @@ class Handler(BaseHTTPRequestHandler):
             if partes[1] == "login-ping":
                 return self._json(200, {"ok": True})
 
+            # API de integración: token de API en vez de sesión (se resuelve antes de exigir sesión).
+            if partes[1] == "v1":
+                usuario = self._usuario_api_v1()
+                if not usuario:
+                    return
+                handler = _buscar_ruta("GET", partes)
+                if not handler:
+                    return self._error(404, "Ruta no encontrada")
+                return handler(self, usuario, partes, query)
+
             usuario = self._usuario()
             if not usuario:
                 return self._error(401, "Sesión no iniciada")
+
+            handler = _buscar_ruta("GET", partes)
+            if handler:
+                return handler(self, usuario, partes, query)
 
             if partes[1] == "me":
                 u = dict(usuario)
@@ -386,9 +454,16 @@ class Handler(BaseHTTPRequestHandler):
                     db.cerrar_sesion(token)
                 return self._json(200, {"ok": True}, ["sesion=; Path=/; Max-Age=0"])
 
+            if len(partes) > 1 and partes[0] == "api" and partes[1] == "v1":
+                return self._error(405, "La API de integración /api/v1 es de solo lectura")
+
             usuario = self._usuario()
             if not usuario:
                 return self._error(401, "Sesión no iniciada")
+
+            handler = _buscar_ruta("POST", partes)
+            if handler:
+                return handler(self, usuario, partes, urllib.parse.parse_qs(ruta.query))
 
             if partes[1] == "calendarios" and len(partes) == 2:
                 return self._subir_calendario(usuario)
